@@ -1,0 +1,29 @@
+services:
+  - type: web
+    name: tokyo-bot
+    runtime: node
+    plan: free
+    startCommand: node index.js
+    healthCheckPath: /
+    autoDeploy: true
+    envVars:
+      - key: DISCORD_TOKEN
+        sync: false
+      - key: OWNER_IDS
+        sync: false
+      - key: GUILD_ID
+        sync: false
+      - key: MEDIA_ENABLED
+        sync: false
+      - key: DATA_DIR
+        sync: false
+      - key: DASHBOARD_SECRET
+        sync: false
+      - key: DASHBOARD_PUBLIC_URL
+        sync: false
+      - key: DISCORD_CLIENT_ID
+        sync: false
+      - key: DISCORD_CLIENT_SECRET
+        sync: false
+      - key: DASHBOARD_PASSWORD
+        sync: false
