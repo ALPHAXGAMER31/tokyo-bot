@@ -1,7 +1,7 @@
 // ═══════════════════════════════════════════════════════════════
 //  🛒  cogs/store_bridge.js — ربط الديسكورد بمتجر طوكيو واللانشر
-//   • /store (أو الأزرار): كود اللايف تايم للمجاني، ربط الحساب، الخصم، استبدال النقاط
-//   • مزامنة تلقائية للنقاط والمستوى وحالة العضوية مع Supabase
+//   • /store: كود اللايف تايم للمجاني، ربط الحساب، الخصم، استبدال النقاط
+//   • استعادة وحفظ تلقائي للمستويات والنقاط من Supabase عند إعادة التشغيل
 // ═══════════════════════════════════════════════════════════════
 
 import {
@@ -17,15 +17,15 @@ import {
 import path from 'node:path';
 import { ensureDataDir } from '../lib/data-dir.js';
 import { openDb } from '../lib/db-common.js';
-import { getUserRecord } from '../lib/leveling-db.js';
-import { getAccount, addCoins } from '../lib/economy-db.js';
+import { getUserRecord, initLevelingSchema } from '../lib/leveling-db.js';
+import { getAccount, addCoins, initEconomySchema } from '../lib/economy-db.js';
 import {
     POINTS_COST_1D,
     POINTS_COST_30D,
-    calcLevelDiscount,
     issueRedemptionKey,
     listStoreProducts,
     markMemberLeft,
+    restoreMembersFromSupabase,
     syncMemberToStore,
 } from '../lib/store-sync.js';
 
@@ -36,8 +36,14 @@ let lvlDb = null;
 let ecoDb = null;
 function getDbs() {
     const dir = ensureDataDir();
-    if (!lvlDb) lvlDb = openDb(path.join(dir, 'leveling.db'));
-    if (!ecoDb) ecoDb = openDb(path.join(dir, 'economy.db'));
+    if (!lvlDb) {
+        lvlDb = openDb(path.join(dir, 'leveling.db'));
+        initLevelingSchema(lvlDb);
+    }
+    if (!ecoDb) {
+        ecoDb = openDb(path.join(dir, 'economy.db'));
+        initEconomySchema(ecoDb);
+    }
     return { lvlDb, ecoDb };
 }
 
@@ -56,7 +62,7 @@ function readLocalStats(guildId, userId) {
     }
 }
 
-async function syncMemberFromInteraction(guild, user, member) {
+async function syncMemberFromInteraction(guild, user, member, allowLowerPoints = false) {
     const stats = readLocalStats(guild.id, user.id);
     const isQuarantined = QUARANTINE_ROLE_ID ? Boolean(member?.roles?.cache?.has(QUARANTINE_ROLE_ID)) : false;
     return await syncMemberToStore({
@@ -68,6 +74,7 @@ async function syncMemberFromInteraction(guild, user, member) {
         points: stats.points,
         inServer: true,
         isQuarantined,
+        allowLowerPoints,
     });
 }
 
@@ -105,7 +112,19 @@ function buildStorePanelRows() {
     ];
 }
 
-export function setup(client) {
+export async function setup(client) {
+    // Restore XP/Levels/Points from Supabase into SQLite on startup!
+    try {
+        const { lvlDb: ldb, ecoDb: edb } = getDbs();
+        const guildId = process.env.GUILD_ID || [...(client.guilds?.cache?.keys() || [])][0];
+        if (guildId) {
+            const n = await restoreMembersFromSupabase({ lvlDb: ldb, ecoDb: edb, guildId });
+            if (n > 0) console.log(`  ♻️ [store_bridge] Restored ${n} member levels/XP from Supabase`);
+        }
+    } catch (e) {
+        console.warn('  ⚠️ [store_bridge] restore skipped:', e.message);
+    }
+
     const data = new SlashCommandBuilder()
         .setName('store')
         .setDescription('🛒 ربط حسابك بمتجر طوكيو واللانشر: كود المجاني، خصم المستوى، واستبدال النقاط')
@@ -286,6 +305,7 @@ export function setup(client) {
                     totalXp: stats.totalXp,
                     points: Number(updatedAcc?.coins ?? stats.points - cost),
                     inServer: true,
+                    allowLowerPoints: true,
                 });
 
                 return interaction.editReply({
@@ -308,7 +328,6 @@ export function setup(client) {
         }
     });
 
-    // ── Auto-sync member join / leave & passive chat sync ──
     const lastSync = new Map();
     client.on(Events.GuildMemberAdd, (member) => {
         syncMemberFromInteraction(member.guild, member.user, member).catch(() => {});
@@ -320,13 +339,13 @@ export function setup(client) {
         if (!msg.guild || msg.author?.bot) return;
         const now = Date.now();
         const prev = lastSync.get(msg.author.id) || 0;
-        if (now - prev < 60_000) return;
+        if (now - prev < 15_000) return;
         lastSync.set(msg.author.id, now);
         if (lastSync.size > 5000) lastSync.clear();
         setTimeout(() => {
             syncMemberFromInteraction(msg.guild, msg.author, msg.member).catch(() => {});
-        }, 1500).unref?.();
+        }, 1200).unref?.();
     });
 
-    console.log('  └─ 🛒 Loaded Store/Launcher Bridge (/store + auto-sync)');
+    console.log('  └─ 🛒 Loaded Store/Launcher Bridge (/store + Supabase XP restore)');
 }
