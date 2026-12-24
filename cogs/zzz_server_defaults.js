@@ -29,6 +29,7 @@ const SUPPORT_ROLE_IDS = (process.env.TICKET_STAFF_ROLE_IDS || '')
     .filter(Boolean);
 const VERIFIED_ROLE_ID = process.env.VERIFIED_ROLE_ID || '1558925386786799687';                // ✅ | Verified
 const UNVERIFIED_ROLE_ID = process.env.UNVERIFIED_ROLE_ID || '1558925400384733264';            // ❌ | Unverified
+const MEMBER_ROLE_ID = process.env.MEMBER_ROLE_ID || '1585297333426327613';                     // 𝑴𝑬𝑴𝑩𝑬𝑹
 
 function openDb(file, baseDir = DATA_DIR) {
     ensureDataDir(baseDir);
@@ -259,9 +260,16 @@ function reconcileWelcome() {
             ON CONFLICT(guild_id) DO UPDATE SET
                 enabled = 1,
                 welcome_channel_id = COALESCE(welcome_config.welcome_channel_id, excluded.welcome_channel_id),
-                auto_role_ids = COALESCE(welcome_config.auto_role_ids, excluded.auto_role_ids),
+                auto_role_ids = CASE
+                    WHEN welcome_config.auto_role_ids IS NULL
+                         OR welcome_config.auto_role_ids = ''
+                         OR welcome_config.auto_role_ids NOT LIKE '[%'
+                         OR welcome_config.auto_role_ids LIKE '%1558925400384733264%'
+                    THEN excluded.auto_role_ids
+                    ELSE welcome_config.auto_role_ids
+                END,
                 image_enabled = 1
-        `).run(GUILD_ID, welcomeChannelId, UNVERIFIED_ROLE_ID);
+        `).run(GUILD_ID, welcomeChannelId, JSON.stringify([MEMBER_ROLE_ID]));
     } finally {
         db.close();
     }
@@ -355,6 +363,39 @@ async function reconcileRankRoles(client) {
         : '✅ [Defaults] all rank roles already exist');
 }
 
+async function reconcileMemberRole(client) {
+    const guild = client.guilds.cache.get(GUILD_ID);
+    if (!guild) return;
+    const botMember = guild.members?.me ?? await guild.members?.fetchMe?.().catch(() => null);
+    const botPerms = botMember?.permissions;
+    const canManageRoles = botPerms?.has?.(PermissionFlagsBits.Administrator)
+        || botPerms?.has?.(PermissionFlagsBits.ManageRoles);
+    if (!botMember || !canManageRoles) {
+        console.log('⚠️ [Defaults] bot lacks Manage Roles — skip MEMBER role sync');
+        return;
+    }
+    const memberRole = guild.roles.cache.get(MEMBER_ROLE_ID)
+        ?? await guild.roles.fetch(MEMBER_ROLE_ID).catch(() => null);
+    if (!memberRole) {
+        console.log(`⚠️ [Defaults] MEMBER role ${MEMBER_ROLE_ID} not found — skip role sync`);
+        return;
+    }
+    const members = await guild.members.fetch().catch(() => null);
+    if (!members) return;
+    let added = 0;
+    for (const member of members.values()) {
+        if (member.user?.bot) continue;
+        if (member.roles.cache.has(MEMBER_ROLE_ID)) continue;
+        try {
+            await member.roles.add(memberRole, 'Tokyo: ensure MEMBER role for all members');
+            added += 1;
+        } catch { /* نتجاوز */ }
+    }
+    console.log(added > 0
+        ? `✅ [Defaults] assigned MEMBER role to ${added} member(s)`
+        : '✅ [Defaults] all members already have MEMBER role');
+}
+
 function verifyDiscordLayout(client) {
     const guild = client.guilds.cache.get(GUILD_ID);
     if (!guild) {
@@ -401,6 +442,7 @@ export async function setup(client) {
         ['welcome', () => reconcileWelcome()],
         ['game rooms', () => reconcileGameRooms()],
         ['rank roles', () => reconcileRankRoles(client)],
+        ['member role', () => reconcileMemberRole(client)],
         ['discord layout', () => verifyDiscordLayout(client)],
     ];
     let failed = 0;

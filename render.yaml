@@ -45,3 +45,5 @@ services:
         sync: false
       - key: RULES_CHANNEL_ID
         sync: false
+      - key: MEMBER_ROLE_ID
+        sync: false
