@@ -22,6 +22,7 @@ const CHANNEL_ENV = {
     voice:         'VOICE_LOG_CHANNEL_ID',
     role:          'ROLE_LOG_CHANNEL_ID',
     server:        'SERVER_LOG_CHANNEL_ID',
+    punishment:    'PUNISHER_LOG_CHANNEL_ID',
 };
 
 const PERM_FLAGS = Object.entries(PermissionFlagsBits).filter(([, v]) => typeof v === 'bigint');
@@ -51,17 +52,16 @@ function permList(bitfield) {
 }
 
 // ── البحث عن منفذ العملية في سجل التدقيق ──
-async function findAuditEntry(guild, type, targetId, { tries = 3, delayMs = 350, maxAgeMs = 15000 } = {}) {
+async function findAuditEntry(guild, type, targetId, { tries = 3, delayMs = 350, maxAgeMs = 15000, match = null } = {}) {
     for (let i = 0; i < tries; i++) {
         try {
             const fetched = await guild.fetchAuditLogs({ limit: 6, type });
             const now = Date.now();
             const entries = [...(fetched?.entries?.values?.() ?? [])];
-            const hit = entries.find((e) => {
-                if (String(e?.targetId) !== String(targetId)) return false;
-                const ts = Number(e?.createdTimestamp) || 0;
-                return now - ts <= maxAgeMs;
-            });
+            const isFresh = (e) => now - (Number(e?.createdTimestamp) || 0) <= maxAgeMs;
+            const sameTarget = (e) => String(e?.targetId) === String(targetId);
+            let hit = entries.find((e) => sameTarget(e) && isFresh(e) && (!match || match(e)));
+            if (!hit && match && i === tries - 1) hit = entries.find((e) => sameTarget(e) && isFresh(e));
             if (hit) return hit;
         } catch {
             return null;
@@ -393,8 +393,83 @@ function registerVoice(client) {
 }
 
 // ═══════════════════════════════════════════════════════════════
+//  ⛔  العقوبات (تقييد وقتي / كتم صوتي إداري)
+// ═══════════════════════════════════════════════════════════════
+
+function registerPunishments(client) {
+    // تقييد عضو مؤقتاً (Timeout)
+    client.on(Events.GuildMemberUpdate, async (before, after) => {
+        try {
+            const guild = after?.guild;
+            if (!guild) return;
+            const beforeUntil = Number(before.communicationDisabledUntilTimestamp ?? 0);
+            const afterUntil = Number(after.communicationDisabledUntilTimestamp ?? 0);
+            if (beforeUntil === afterUntil) return;
+            const now = Date.now();
+            let statusText = '';
+            if (afterUntil > now) {
+                statusText = `مفعّل حتى <t:${Math.floor(afterUntil / 1000)}:F>`;
+            } else if (beforeUntil > now) {
+                statusText = 'تم إلغاء التقييد';
+            } else {
+                return;
+            }
+            const entry = await findAuditEntry(guild, AuditLogEvent.MemberUpdate, after.id, {
+                match: (e) => (e?.changes ?? []).some((c) => c.key === 'communication_disabled_until'),
+            });
+            await sendLog(guild, CHANNEL_ENV.punishment, {
+                color: LOG_COLOR.warn,
+                title: 'تعديل قيود عضو',
+                fields: [
+                    { name: 'المنفذ', value: actorValue(entry?.executor?.id) },
+                    { name: 'العضو', value: `<@${after.id}> · \`${after.id}\`` },
+                    { name: 'التقييد المؤقت', value: statusText },
+                    ...reasonField(entry),
+                ],
+                thumbnail: entry?.executor?.displayAvatarURL?.() ?? after.user?.displayAvatarURL?.(),
+            });
+        } catch { /* تجاهل */ }
+    });
+
+    // كتم/إلغاء كتم الميكروفون أو السماعات إدارياً في الرومات الصوتية
+    client.on(Events.VoiceStateUpdate, async (oldState, newState) => {
+        try {
+            const guild = newState?.guild || oldState?.guild;
+            if (!guild) return;
+            const member = newState.member || oldState.member;
+            if (!member || member.user?.bot) return;
+            const muteChanged = oldState.serverMute !== newState.serverMute;
+            const deafChanged = oldState.serverDeaf !== newState.serverDeaf;
+            if (!muteChanged && !deafChanged) return;
+
+            const entry = await findAuditEntry(guild, AuditLogEvent.MemberUpdate, member.id, {
+                tries: 2, delayMs: 300, maxAgeMs: 10000,
+                match: (e) => (e?.changes ?? []).some((c) => c.key === 'mute' || c.key === 'deaf'),
+            });
+            const fields = [
+                { name: 'المنفذ', value: actorValue(entry?.executor?.id) },
+                { name: 'العضو', value: `<@${member.id}> · \`${member.id}\`` },
+            ];
+            if (muteChanged) fields.push({ name: 'كتم الميكروفون بالسيرفر', value: newState.serverMute ? 'مفعّل' : 'مقفول' });
+            if (deafChanged) fields.push({ name: 'كتم السماعات بالسيرفر', value: newState.serverDeaf ? 'مفعّل' : 'مقفول' });
+            fields.push(...reasonField(entry));
+
+            await sendLog(guild, CHANNEL_ENV.punishment, {
+                color: LOG_COLOR.warn,
+                title: 'تعديل قيود عضو',
+                fields,
+                thumbnail: entry?.executor?.displayAvatarURL?.() ?? member.user?.displayAvatarURL?.(),
+            });
+        } catch { /* تجاهل */ }
+    });
+}
+
+// ═══════════════════════════════════════════════════════════════
 //  ⚙️  تعديلات السيرفر
 // ═══════════════════════════════════════════════════════════════
+
+const VERIFICATION_LABELS = ['مقفل', 'منخفض', 'متوسط', 'عالي', 'أعلى'];
+const NOTIFICATION_LABELS = ['الكل', 'الإشارات فقط'];
 
 function registerGuild(client) {
     client.on(Events.GuildUpdate, async (oldGuild, newGuild) => {
@@ -406,10 +481,18 @@ function registerGuild(client) {
             if (oldGuild.icon !== newGuild.icon) changes.push(['الأيقونة', oldGuild.icon ? 'قديمة' : 'بدون', newGuild.icon ? 'جديدة' : 'بدون']);
             if (oldGuild.banner !== newGuild.banner) changes.push(['البانر', oldGuild.banner ? 'قديم' : 'بدون', newGuild.banner ? 'جديد' : 'بدون']);
             if (oldGuild.verificationLevel !== newGuild.verificationLevel) {
-                changes.push(['مستوى التحقق', String(oldGuild.verificationLevel), String(newGuild.verificationLevel)]);
+                changes.push([
+                    'التحقق التلقائي للإدارة',
+                    VERIFICATION_LABELS[oldGuild.verificationLevel] ?? String(oldGuild.verificationLevel),
+                    VERIFICATION_LABELS[newGuild.verificationLevel] ?? String(newGuild.verificationLevel),
+                ]);
             }
             if (oldGuild.defaultMessageNotifications !== newGuild.defaultMessageNotifications) {
-                changes.push(['إشعارات الرسائل', String(oldGuild.defaultMessageNotifications), String(newGuild.defaultMessageNotifications)]);
+                changes.push([
+                    'إشعارات الرسائل',
+                    NOTIFICATION_LABELS[oldGuild.defaultMessageNotifications] ?? String(oldGuild.defaultMessageNotifications),
+                    NOTIFICATION_LABELS[newGuild.defaultMessageNotifications] ?? String(newGuild.defaultMessageNotifications),
+                ]);
             }
             if (oldGuild.afkChannelId !== newGuild.afkChannelId) {
                 changes.push(['روم AFK', oldGuild.afkChannelId ? `<#${oldGuild.afkChannelId}>` : 'بدون', newGuild.afkChannelId ? `<#${newGuild.afkChannelId}>` : 'بدون']);
@@ -427,10 +510,30 @@ function registerGuild(client) {
             fields.push(...reasonField(entry));
 
             await sendLog(guild, CHANNEL_ENV.server, {
-                color: LOG_COLOR.info,
-                title: 'تعديل السيرفر',
+                color: LOG_COLOR.warn,
+                title: 'تعديل إعدادات السيرفر',
                 fields,
                 thumbnail: entry?.executor?.displayAvatarURL?.(),
+            });
+        } catch { /* تجاهل */ }
+    });
+
+    // إضافة بوت للسيرفر
+    client.on(Events.GuildMemberAdd, async (member) => {
+        try {
+            const guild = member?.guild;
+            if (!guild || !member.user?.bot) return;
+            if (member.id === guild.client?.user?.id) return;
+            const entry = await findAuditEntry(guild, AuditLogEvent.BotAdd, member.id);
+            await sendLog(guild, CHANNEL_ENV.server, {
+                color: LOG_COLOR.info,
+                title: 'إضافة بوت',
+                fields: [
+                    { name: 'المنفذ', value: actorValue(entry?.executor?.id) },
+                    { name: 'البوت', value: `<@${member.id}> · \`${member.id}\`` },
+                    ...reasonField(entry),
+                ],
+                thumbnail: member.user?.displayAvatarURL?.(),
             });
         } catch { /* تجاهل */ }
     });
@@ -441,6 +544,7 @@ export function setup(client) {
     registerChannels(client);
     registerRoles(client);
     registerVoice(client);
+    registerPunishments(client);
     registerGuild(client);
     console.log('  📋 server_logs loaded');
 }

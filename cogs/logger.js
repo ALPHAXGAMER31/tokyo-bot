@@ -7,7 +7,8 @@ import {
     EmbedBuilder, 
     Events, 
     PermissionFlagsBits, 
-    SlashCommandBuilder 
+    SlashCommandBuilder,
+    AuditLogEvent
 } from 'discord.js';
 import { openDb } from '../lib/db-common.js';
 import { join } from 'path';
@@ -40,6 +41,18 @@ if (TARGET_GUILD_ID) {
 }
 
 const loggerCog = {
+    // البحث عن منفذ العملية في سجل التدقيق
+    async fetchExecutor(guild, type, targetId, maxAgeMs = 15000) {
+        try {
+            const fetched = await guild.fetchAuditLogs({ limit: 6, type });
+            const now = Date.now();
+            const entries = [...(fetched?.entries?.values?.() ?? [])];
+            const hit = entries.find((e) =>
+                String(e?.targetId) === String(targetId) && now - Number(e?.createdTimestamp ?? 0) <= maxAgeMs
+            );
+            return hit?.executor ?? null;
+        } catch { return null; }
+    },
     // إعداد الأمر البرمجي لضبط قناة السجلات
     data: new SlashCommandBuilder()
         .setName('set-logs')
@@ -100,12 +113,15 @@ const loggerCog = {
             : '';
         const imageAtt = attachments.find(a => String(a.contentType ?? '').startsWith('image/'));
 
+        const executor = await loggerCog.fetchExecutor(message.guild, AuditLogEvent.MessageDelete, message.id);
+
         const logEmbed = new EmbedBuilder()
             .setAuthor({ name: '🗑️ رسالة محذوفة', iconURL: message.author.displayAvatarURL() })
             .setColor(0xE74C3C) // أحمر للتحذير
             .setDescription(
-                `**📤 من:** ${message.author} (\`${message.author.id}\`)\n` +
-                `**📍 المكان:** ${message.channel}\n\n` +
+                `**🛠️ المنفذ:** ${executor ? `${executor} (\`${executor.id}\`)` : 'غير معروف'}\n` +
+                `**👤 صاحب الرسالة:** ${message.author} (\`${message.author.id}\`)\n` +
+                `**📍 الروم:** ${message.channel}\n\n` +
                 (message.content
                     ? `> ${String(message.content).slice(0, 1000).replace(/\n/g, '\n> ')}`
                     : '`لا يوجد نص (قد تكون صورة أو ملف)`') +
@@ -116,6 +132,44 @@ const loggerCog = {
 
         if (imageAtt) logEmbed.setImage(imageAtt.proxyURL || imageAtt.url);
         await logChannel.send({ embeds: [logEmbed] });
+    },
+
+    // حذف جماعي للرسائل
+    async onMessageBulkDelete(messages, channel) {
+        const guild = channel?.guild;
+        if (!guild) return;
+        const count = messages?.size ?? 0;
+        if (!count) return;
+
+        const settings = db.prepare('SELECT channel_id FROM log_settings WHERE guild_id = ?').get(guild.id);
+        if (!settings) return;
+        const logChannel = guild.channels.cache.get(settings.channel_id);
+        if (!logChannel) return;
+
+        const executor = await loggerCog.fetchExecutor(guild, AuditLogEvent.MessageBulkDelete, channel.id);
+        const authors = new Map();
+        for (const m of messages.values()) {
+            if (m.author) authors.set(m.author.id, m.author);
+        }
+        const authorLines = [...authors.values()].slice(0, 10).map((u) => `• ${u} (\`${u.id}\`)`).join('\n');
+        const sample = [...messages.values()].slice(0, 5)
+            .map((m) => `• ${m.author?.username ?? 'غير معروف'}: ${String(m.content ?? '').slice(0, 80) || '(بدون نص)'}`)
+            .join('\n');
+
+        const embed = new EmbedBuilder()
+            .setTitle('🗑️ حذف رسائل عضو')
+            .setColor(0xE74C3C)
+            .addFields(
+                { name: 'المنفذ', value: executor ? `<@${executor.id}> · \`${executor.id}\`` : 'غير معروف' },
+                { name: 'صاحب الرسائل', value: authorLines || 'غير معروف' },
+                { name: 'الروم', value: `${channel} · \`${channel.id}\`` },
+                { name: 'العدد المسجل', value: String(count) },
+            )
+            .setTimestamp()
+            .setFooter({ text: '𝐓𝐨𝐤𝐲𝐨 𝗖𝗢𝗠𝗠𝗨𝗡𝗜𝗧𝗬 • سجل الحذف' });
+        if (sample) embed.addFields({ name: 'عينة من الرسائل', value: sample.slice(0, 1024) });
+
+        await logChannel.send({ embeds: [embed] });
     },
 
     // ميزة تعقب تعديل الرسائل — بتنسيق Diff (أحمر للقديم / أخضر للجديد)
@@ -154,6 +208,7 @@ export async function setup(client) {
 
     // ربط الأحداث (Events)
     client.on(Events.MessageDelete, (message) => loggerCog.onMessageDelete(message));
+    client.on(Events.MessageBulkDelete, (messages, channel) => loggerCog.onMessageBulkDelete(messages, channel));
     client.on(Events.MessageUpdate, (oldMessage, newMessage) => loggerCog.onMessageUpdate(oldMessage, newMessage));
     
     console.log('✅ Logger Cog Loaded Successfully.');

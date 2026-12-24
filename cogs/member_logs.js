@@ -3,6 +3,7 @@ import { openDb } from '../lib/db-common.js';
 import { join } from 'node:path';
 import { ensureDataDir } from '../lib/data-dir.js';
 import { incrementMetric } from '../lib/metrics.js';
+import { styledLog, LOG_COLOR } from '../lib/logstyle.js';
 
 const dataDir = ensureDataDir();
 const LOG_CHANNEL_ID = String(process.env.MEMBER_LOG_CHANNEL_ID || process.env.SECURITY_LOG_CHANNEL_ID || '').trim();
@@ -35,11 +36,18 @@ export function setup(client) {
     client.on(Events.GuildMemberAdd, async (member) => {
         incrementMetric('member_joins', member.guild?.id);
         if (!dedupe(`join:${member.id}`)) return;
-        const embed = new EmbedBuilder()
-            .setTitle('📥 عضو انضم')
-            .setColor(0x22c55e)
-            .setDescription(`${member} (\`${member.id}\`) انضم إلى السيرفر`)
-            .setTimestamp();
+        const created = member.user?.createdTimestamp
+            ? `<t:${Math.floor(member.user.createdTimestamp / 1000)}:F>`
+            : '—';
+        const embed = styledLog({
+            color: LOG_COLOR.success,
+            title: 'انضمام عضو',
+            fields: [
+                { name: 'العضو', value: `<@${member.id}> · \`${member.id}\`` },
+                { name: 'إنشاء الحساب', value: created },
+            ],
+            thumbnail: member.user?.displayAvatarURL?.(),
+        });
         await send(member.guild, embed);
     });
 
@@ -47,11 +55,21 @@ export function setup(client) {
     client.on(Events.GuildMemberRemove, async (member) => {
         incrementMetric('member_leaves', member.guild?.id);
         if (!dedupe(`leave:${member.id}`)) return;
-        const embed = new EmbedBuilder()
-            .setTitle('📤 عضو غادر')
-            .setColor(0xef4444)
-            .setDescription(`${member.user?.tag ?? member.id} (\`${member.id}\`) غادر السيرفر`)
-            .setTimestamp();
+        const fields = [
+            { name: 'العضو', value: `<@${member.id}> · \`${member.id}\`` },
+        ];
+        if (member.joinedTimestamp) {
+            fields.push({ name: 'وقت الانضمام', value: `<t:${Math.floor(member.joinedTimestamp / 1000)}:F>` });
+        }
+        if (member.user?.createdTimestamp) {
+            fields.push({ name: 'إنشاء الحساب', value: `<t:${Math.floor(member.user.createdTimestamp / 1000)}:F>` });
+        }
+        const embed = styledLog({
+            color: LOG_COLOR.danger,
+            title: 'مغادرة عضو',
+            fields,
+            thumbnail: member.user?.displayAvatarURL?.(),
+        });
         await send(member.guild, embed);
     });
 
