@@ -27,3 +27,17 @@ services:
         sync: false
       - key: DASHBOARD_PASSWORD
         sync: false
+      - key: MEMBER_ROLE_LOG_CHANNEL_ID
+        sync: false
+      - key: CHANNEL_CREATE_LOG_CHANNEL_ID
+        sync: false
+      - key: CHANNEL_DELETE_LOG_CHANNEL_ID
+        sync: false
+      - key: CHANNEL_UPDATE_LOG_CHANNEL_ID
+        sync: false
+      - key: VOICE_LOG_CHANNEL_ID
+        sync: false
+      - key: ROLE_LOG_CHANNEL_ID
+        sync: false
+      - key: SERVER_LOG_CHANNEL_ID
+        sync: false
