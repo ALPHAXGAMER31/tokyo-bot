@@ -5,7 +5,7 @@
 import { openDb as openDbCommon } from '../lib/db-common.js';
 import { DATA_DIR, ensureDataDir } from '../lib/data-dir.js';
 import { join } from 'path';
-import { ChannelType, ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder } from 'discord.js';
+import { ChannelType, ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder, PermissionFlagsBits } from 'discord.js';
 import { writeFileSync, existsSync } from 'node:fs';
 import { initTicketsSchema } from '../lib/tickets-db.js';
 import {
@@ -16,6 +16,7 @@ import {
 } from '../lib/tickets.js';
 
 import { GUILD_ID } from '../config.js';
+import { allRankRoleDefs } from '../lib/tokyo-ranks.js';
 const COMMAND_CHANNEL_ID = process.env.COMMAND_CHANNEL_ID || '1558936639731015763';            // 🤖│أوامر-البوت
 const SECURITY_LOG_CHANNEL_ID = process.env.SECURITY_LOG_CHANNEL_ID || '1558936639731015763';  // 📋│اللوجات
 const PUNISHER_LOG_CHANNEL_ID = process.env.PUNISHER_LOG_CHANNEL_ID || '1558936639731015763';  // 📋│اللوجات
@@ -284,6 +285,76 @@ function reconcileGameRooms() {
     }
 }
 
+async function reconcileRankRoles(client) {
+    const guild = client.guilds.cache.get(GUILD_ID);
+    if (!guild) return;
+    await guild.roles.fetch().catch(() => {});
+    const botMember = guild.members?.me ?? await guild.members?.fetchMe?.().catch(() => null);
+    const botPerms = botMember?.permissions;
+    const canManageRoles = botPerms?.has?.(PermissionFlagsBits.Administrator)
+        || botPerms?.has?.(PermissionFlagsBits.ManageRoles);
+    if (!botMember || !canManageRoles) {
+        console.log('⚠️ [Defaults] bot lacks Manage Roles — skip rank role creation');
+        return;
+    }
+
+    const defs = allRankRoleDefs();
+    let created = 0;
+    const roleIdByName = new Map();
+    for (const def of defs) {
+        let role = guild.roles.cache.find((r) => r.name === def.name);
+        if (!role) {
+            try {
+                role = await guild.roles.create({
+                    name: def.name,
+                    color: def.color,
+                    hoist: def.hoist,
+                    mentionable: false,
+                    reason: 'Tokyo rank roles setup',
+                });
+                created += 1;
+            } catch (err) {
+                console.error(`⚠️ [Defaults] failed to create role ${def.name}: ${err.message}`);
+                continue;
+            }
+        }
+        roleIdByName.set(def.name, role.id);
+    }
+
+    // ربط رتب المستويات تلقائياً في جدول المستويات
+    try {
+        const db = openDb('leveling.db');
+        try {
+            db.exec(`
+                CREATE TABLE IF NOT EXISTS leveling_auto_roles (
+                    guild_id TEXT NOT NULL,
+                    level    INTEGER NOT NULL,
+                    role_id  TEXT NOT NULL,
+                    PRIMARY KEY (guild_id, level)
+                )
+            `);
+            const insert = db.prepare(`
+                INSERT INTO leveling_auto_roles (guild_id, level, role_id)
+                VALUES (?, ?, ?)
+                ON CONFLICT(guild_id, level) DO NOTHING
+            `);
+            for (const def of defs) {
+                if (def.group !== 'tier' || !(def.level >= 1)) continue;
+                const roleId = roleIdByName.get(def.name);
+                if (roleId) insert.run(GUILD_ID, def.level, roleId);
+            }
+        } finally {
+            db.close();
+        }
+    } catch (err) {
+        console.error(`⚠️ [Defaults] leveling auto-roles link failed: ${err.message}`);
+    }
+
+    console.log(created > 0
+        ? `✅ [Defaults] created ${created} rank role(s) for ${guild.name}`
+        : '✅ [Defaults] all rank roles already exist');
+}
+
 function verifyDiscordLayout(client) {
     const guild = client.guilds.cache.get(GUILD_ID);
     if (!guild) {
@@ -329,6 +400,7 @@ export async function setup(client) {
         ] : []),
         ['welcome', () => reconcileWelcome()],
         ['game rooms', () => reconcileGameRooms()],
+        ['rank roles', () => reconcileRankRoles(client)],
         ['discord layout', () => verifyDiscordLayout(client)],
     ];
     let failed = 0;
