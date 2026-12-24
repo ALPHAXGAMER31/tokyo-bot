@@ -179,6 +179,10 @@ function buildFailureLogEmbed(user, reason, ageDays) {
 }
 
 export function setup(client) {
+    if (process.env.VERIFICATION_ENABLED === 'false') {
+        console.log('  ⏭️  [verification] disabled via VERIFICATION_ENABLED=false');
+        return;
+    }
     if (!client.menuRegistry) client.menuRegistry = createMenuRegistry();
     const reg = client.menuRegistry;
 

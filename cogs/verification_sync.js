@@ -58,6 +58,10 @@ async function verifyMember(member) {
 }
 
 export async function setup(client) {
+    if (process.env.VERIFICATION_ENABLED === 'false') {
+        console.log('  ⏭️  [verification_sync] disabled via VERIFICATION_ENABLED=false');
+        return;
+    }
     if (!GUILD_ID) {
         console.log('  ⏭️  [verification_sync] skipped (GUILD_ID غير معرّف في .env — الوحده دي خاصة بسيرفر محدد)');
         return;

@@ -41,3 +41,5 @@ services:
         sync: false
       - key: SERVER_LOG_CHANNEL_ID
         sync: false
+      - key: VERIFICATION_ENABLED
+        sync: false

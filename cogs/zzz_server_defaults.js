@@ -313,14 +313,20 @@ export async function setup(client) {
         console.log('  ⏭️  [Defaults] skipped (GUILD_ID غير معرّف في .env — الوحده دي خاصة بسيرفر محدد)');
         return;
     }
+    const verificationEnabled = process.env.VERIFICATION_ENABLED !== 'false';
+    if (!verificationEnabled) {
+        console.log('  ⏭️  [Defaults] verification disabled via VERIFICATION_ENABLED=false — skip config/panel');
+    }
     const steps = [
         ['tickets', () => reconcileTickets(client)],
         ['ticket panel', () => reconcileTicketPanel(client)],
         ['private categories', () => reconcilePrivateCategories()],
         ['command channel', () => reconcileCommandChannel()],
         ['suggestions', () => reconcileSuggestions()],
-        ['verification', () => reconcileVerification()],
-        ['verification panel', () => reconcileVerificationPanel(client)],
+        ...(verificationEnabled ? [
+            ['verification', () => reconcileVerification()],
+            ['verification panel', () => reconcileVerificationPanel(client)],
+        ] : []),
         ['welcome', () => reconcileWelcome()],
         ['game rooms', () => reconcileGameRooms()],
         ['discord layout', () => verifyDiscordLayout(client)],

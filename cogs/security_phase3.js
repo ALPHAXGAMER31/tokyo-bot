@@ -67,6 +67,7 @@ const BOT_WHITELIST_ENV = (process.env.BOT_WHITELIST_IDS || '')
     .filter(Boolean);
 const SECURITY_LOG_CHANNEL_ID = String(process.env.SECURITY_LOG_CHANNEL_ID || '1558936639731015763').trim();
 const MAIN_LOG_CHANNEL_ID = String(process.env.BACKUP_LOG_CHANNEL_ID || '1558936639731015763').trim();
+const VERIFICATION_ENABLED = process.env.VERIFICATION_ENABLED !== 'false';
 const DAILY_MS = 24 * 60 * 60 * 1000;
 
 // ── Helpers ──
@@ -658,6 +659,7 @@ export function setup(client) {
         await snapshotAllRoles(guild);
         await snapshotProtectedChannels(guild);
         await healthCheckLogChannels(guild);
+        if (!VERIFICATION_ENABLED) return;
         const relocked = await enforceUnverifiedLockdown(guild);
         const guarded = await enforceVerifyChannelGuard(guild);
         if (relocked > 0 || guarded > 0) {
@@ -693,7 +695,7 @@ export function setup(client) {
         if (!message.guild || message.author.bot) return;
 
         // 🔒 الحصر التام: قناة التحقق ممنوع الكتابة فيها — أي رسالة بشرية تتمسح فورًا
-        if (message.channelId === LOCKDOWN_VERIFY_CHANNEL) {
+        if (VERIFICATION_ENABLED && message.channelId === LOCKDOWN_VERIFY_CHANNEL) {
             await message.delete().catch(() => {});
             const now = Date.now();
             const last = verifyWriteWarned.get(message.author.id) ?? 0;
