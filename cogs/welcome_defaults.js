@@ -12,7 +12,7 @@ const dataDir = ensureDataDir();
 
 import { GUILD_ID } from '../config.js';
 const AT_WELCOME_CHANNEL_ID = process.env.WELCOME_CHANNEL_ID || '1560463455847186513'; // 👋│الترحيب
-const AT_RULES_CHANNEL_ID = '1560463458296795148'; // 📜│القوانين
+const AT_RULES_CHANNEL_ID = process.env.RULES_CHANNEL_ID || '1575853683667894362'; // 📜・𝗥𝘂𝗹𝗲𝘀
 const WELCOME_THUMBNAIL_URL = process.env.WELCOME_THUMBNAIL_URL || 'me.png';
 // اللينك القديم (Pinterest) — بنستبدله بالصورة المحلية لو لسه متسجل في أي سيرفر
 const LEGACY_WELCOME_THUMBNAIL_URL = 'https://i.pinimg.com/736x/cc/10/2d/cc102d78ec833b13a053f601c6fff3d7.jpg';

@@ -43,3 +43,5 @@ services:
         sync: false
       - key: VERIFICATION_ENABLED
         sync: false
+      - key: RULES_CHANNEL_ID
+        sync: false

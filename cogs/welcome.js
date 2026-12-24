@@ -149,10 +149,13 @@ async function sendWelcome(member, config) {
         }
     }
 
-    // ── زر قوانين السيرفر: بينقلك فوراً لروم 📜│القوانين ──
-    const rulesChannel = member.guild.channels.cache.find(
-        (c) => c.isTextBased?.() && (c.name.includes('القوانين') || c.name.includes('rules'))
-    ) ?? null;
+    // ── زر قوانين السيرفر: بينقلك فوراً لروم القوانين ──
+    const rulesChannelId = String(process.env.RULES_CHANNEL_ID || '').trim();
+    const normalizeName = (n) => String(n ?? '').normalize('NFKC').toLowerCase();
+    const rulesChannel = (rulesChannelId ? member.guild.channels.cache.get(rulesChannelId) : null)
+        ?? member.guild.channels.cache.find(
+            (c) => c.isTextBased?.() && (normalizeName(c.name).includes('rules') || normalizeName(c.name).includes('القوانين'))
+        ) ?? null;
     if (rulesChannel) {
         payload.components = [
             new ActionRowBuilder().addComponents(
