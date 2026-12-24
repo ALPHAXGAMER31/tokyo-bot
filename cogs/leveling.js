@@ -58,6 +58,7 @@ import {
 } from '../lib/leveling-admin.js';
 import { pinOwnersToBoard } from '../lib/leaderboard-sort.js';
 import { resolveOwnerIds } from '../lib/owners.js';
+import { rankTierForLevel, nextRankTier, formatTier } from '../lib/tokyo-ranks.js';
 
 // ── 🎖️ بونص XP الافتراضي لرتب الإدارة (بند 87) ──
 // بيتفعل تلقائياً لو مفيش بونصات مظبوطة → بيتحكم فيه بـ /level-config boost
@@ -171,10 +172,23 @@ export async function setup(client) {
                         inline: false,
                     };
                 }
+                // 🎖️ رتبة 𝐓𝐨𝐤𝐲𝐨 حسب المستوى + الرتبة الجاية
+                const tierLevel = Number(record.level ?? 0);
+                const tier = rankTierForLevel(tierLevel);
+                const nextTier = nextRankTier(tierLevel);
+                const tierValue = display.unlimited ? `${tier.emoji} ${tier.en} ∞` : formatTier(tier);
+                const nextTierValue = display.unlimited
+                    ? '∞'
+                    : (nextTier
+                        ? `${formatTier(nextTier)} — Level ${nextTier.level}`
+                        : 'أعلى رتبة 👑');
+
                 const fields = [
                     { name: 'المستوى',   value: String(display.level), inline: true },
                     { name: 'إجمالي XP', value: String(display.xp),   inline: true },
-                    { name: 'الرتبة',    value: display.rank,          inline: true },
+                    { name: 'الترتيب',   value: display.rank,          inline: true },
+                    { name: 'الرتبة',    value: tierValue,             inline: true },
+                    { name: 'الرتبة التالية', value: nextTierValue,    inline: true },
                 ];
                 if (statusField) fields.push(statusField);
                 fields.push(progress);
@@ -188,7 +202,15 @@ export async function setup(client) {
                         text: 'XP: رسالة 5 حروف+ كل 15 ثانية في نفس الروم',
                     })
                     .setTimestamp();
-                return interaction.reply({ embeds: [embed] });
+                // 🎖️ زر يفتح لوحة كل رتب 𝐓𝐨𝐤𝐲𝐨
+                const ranksRow = new ActionRowBuilder().addComponents(
+                    new ButtonBuilder()
+                        .setCustomId('at:public:ranks')
+                        .setLabel('كل الرتب')
+                        .setEmoji('🎖️')
+                        .setStyle(ButtonStyle.Secondary),
+                );
+                return interaction.reply({ embeds: [embed], components: [ranksRow] });
             },
         },
         {
