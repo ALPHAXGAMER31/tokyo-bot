@@ -22,12 +22,10 @@ const PUNISHER_LOG_CHANNEL_ID = process.env.PUNISHER_LOG_CHANNEL_ID || '15589366
 const TICKET_CATEGORY_ID = process.env.TICKET_CATEGORY_ID || '1558924466954969098';
 const TICKET_LOG_CHANNEL_ID = process.env.TICKET_LOG_CHANNEL_ID || '1568910298679873557';      // لوج-التذاكر
 const TICKET_PANEL_CHANNEL_ID = process.env.TICKET_PANEL_CHANNEL_ID || '1562870763143299132';  // 🎫│open-ticket
-const SUPPORT_ROLE_IDS = [
-    '1558925206863610068', // 🛡️ | Executive
-    '1558925243400069190', // ⚔️ | Senior Moderator
-    '1558925272085176330', // 🤝 | Helper
-    '1558925116585549884', // 💎 | Manager
-];
+const SUPPORT_ROLE_IDS = (process.env.TICKET_STAFF_ROLE_IDS || '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
 const VERIFIED_ROLE_ID = process.env.VERIFIED_ROLE_ID || '1558925386786799687';                // ✅ | Verified
 const UNVERIFIED_ROLE_ID = process.env.UNVERIFIED_ROLE_ID || '1558925400384733264';            // ❌ | Unverified
 
@@ -69,7 +67,7 @@ function reconcileTickets(client) {
             TICKET_PANEL_CHANNEL_ID,
             TICKET_LOG_CHANNEL_ID,
             categoryId,
-            SUPPORT_ROLE_IDS[0],
+            SUPPORT_ROLE_IDS[0] ?? null,
         );
 
         if (!categoryId) console.log('⚠️ [Defaults] ticket category not resolved; existing category config preserved');
@@ -159,7 +157,7 @@ function reconcileSuggestions() {
             ON CONFLICT(guild_id) DO UPDATE SET
                 channel_id = COALESCE(suggestions_config.channel_id, excluded.channel_id),
                 staff_role_id = COALESCE(suggestions_config.staff_role_id, excluded.staff_role_id)
-        `).run(GUILD_ID, '1558936205146587216', SUPPORT_ROLE_IDS[0]);
+        `).run(GUILD_ID, process.env.SUGGESTIONS_CHANNEL_ID || null, SUPPORT_ROLE_IDS[0] ?? null);
     } finally {
         db.close();
     }
@@ -299,6 +297,7 @@ function verifyDiscordLayout(client) {
         ['ticket log channel', TICKET_LOG_CHANNEL_ID],
         ['ticket panel channel', TICKET_PANEL_CHANNEL_ID],
         ...SUPPORT_ROLE_IDS.map((id, index) => [`support role ${index + 1}`, id]),
+        ...(SUPPORT_ROLE_IDS.length ? [] : [['support role', 'not set']]),
         ['verified role', VERIFIED_ROLE_ID],
         ['unverified role', UNVERIFIED_ROLE_ID],
     ];
